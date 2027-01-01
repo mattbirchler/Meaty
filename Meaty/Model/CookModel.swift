@@ -18,8 +18,23 @@ struct NearbyDevice: Identifiable {
     var isLinked = false
 
     var id: UUID { latest.deviceID }
-    var broadcast: ProbeBroadcast? { manufacturerRecord.flatMap(ProbeBroadcast.init(manufacturerRecord:)) }
-    var isLikelyProbe: Bool { isLinked || ProbeBroadcast.isLikelyProbe(name: name, serviceUUIDs: serviceUUIDs) }
+    var meater: MeaterProbe.Match? {
+        MeaterProbe.match(name: name, serviceUUIDs: serviceUUIDs, manufacturerRecord: manufacturerRecord)
+    }
+    var displayName: String { name ?? (meater == nil ? "Unnamed" : "MEATER") }
+    var broadcast: ProbeBroadcast? {
+        guard meater == nil else { return nil }
+        return manufacturerRecord.flatMap(ProbeBroadcast.init(manufacturerRecord:))
+    }
+    var isLikelyProbe: Bool {
+        meater != nil || isLinked || ProbeBroadcast.isLikelyProbe(name: name, serviceUUIDs: serviceUUIDs)
+    }
+    var canUse: Bool { meater != nil || broadcast?.isPlausible == true }
+    var reading: ProbeReading? {
+        if let reading = latest.meaterReading { return reading }
+        guard let broadcast, broadcast.isPlausible else { return nil }
+        return ProbeReading(date: latest.date, broadcast: broadcast)
+    }
 }
 
 /// When a reading arrived, and whether the app was open. For checking how readings behave
@@ -49,6 +64,7 @@ final class CookModel {
     private(set) var isAlarmActive = false
     private(set) var isNotificationPermissionDenied = false
     private(set) var isSimulating = false
+    private(set) var autoSelect = true
     private(set) var nearbyDevices: [NearbyDevice] = []
     /// The probes heard from the current thermometer. Twin units have two.
     private(set) var probeNumbers: Set<Int> = []
@@ -102,13 +118,17 @@ final class CookModel {
         }
         #endif
         scanner.onAdvertisement = { [weak self] in self?.receive($0) }
-        scanner.onStateChange = { [weak self] in self?.bluetoothState = $0 }
+        scanner.onStateChange = { [weak self] state in
+            self?.bluetoothState = state
+            if state == .poweredOn { self?.refreshLinks() }
+        }
     }
 
     // MARK: App lifecycle
 
     func enterForeground() {
         isInBackground = false
+        autoSelect = true
         rescanTask?.cancel()
         rescanTask = nil
         updateScan()
@@ -154,9 +174,24 @@ final class CookModel {
     private func refreshLinks() {
         // While browsing, connected thermometers other than the saved one are listed too.
         scanner.refreshLinks(
-            only: isBrowsing ? nil : settings.probe?.deviceID,
-            connect: settings.probe?.connects == true
+            saved: settings.probe?.deviceID,
+            connect: settings.probe?.connects == true,
+            browsing: isBrowsing
         )
+    }
+
+    /// Wait for a scan interval before connecting. The direct probe can appear first
+    /// and claiming it immediately would prevent the Plus charger from extending its range.
+    private func tryNearbyMeater() {
+        guard autoSelect, !isBrowsing, !isSimulating, !isInBackground, settings.probe == nil else { return }
+        let cutoff = Date().addingTimeInterval(-6)
+        let candidates = devicesByID.values.filter {
+            $0.latest.date >= cutoff && !$0.latest.isLinked && ($0.meater == .plus || $0.meater == .probe)
+        }.sorted {
+            if $0.meater != $1.meater { return $0.meater == .plus }
+            return $0.latest.rssi > $1.latest.rssi
+        }
+        scanner.tryMeater(candidates.map(\.id))
     }
 
     /// Core Bluetooth doesn't say when another app connects to a thermometer, so this checks.
@@ -166,6 +201,7 @@ final class CookModel {
             while !Task.isCancelled {
                 refreshLinks()
                 try? await Task.sleep(for: .seconds(3))
+                if !Task.isCancelled { tryNearbyMeater() }
             }
         }
     }
@@ -243,16 +279,21 @@ final class CookModel {
     }
 
     func use(_ device: NearbyDevice) {
+        guard device.canUse else { return }
+        if settings.probe?.deviceID == device.id { return }
+        autoSelect = true
         settings.probe = SavedProbe(
             deviceID: device.id,
-            name: device.name ?? "Unnamed probe",
+            name: device.displayName,
             probeNumber: device.broadcast?.probeNumber ?? 1,
-            serviceUUIDs: device.serviceUUIDs,
-            connects: device.isLinked ? true : nil
+            serviceUUIDs: device.meater != nil ? [MeaterProbe.serviceUUID] : device.serviceUUIDs,
+            connects: device.meater != nil || device.isLinked ? true : nil
         )
         probeNumbers = device.probeNumbers
         latest = nil
         history = ReadingHistory()
+        alarm.reset()
+        if isAlarmActive { stopAlarm() }
         saveCook()
         widgets.publish(snapshot)
         updateScan()
@@ -272,10 +313,13 @@ final class CookModel {
 
     func forgetProbe() {
         if isCooking { endCook() }
+        // Otherwise the very next advertisement would undo the user's choice.
+        autoSelect = false
         settings.probe = nil
         probeNumbers = []
         latest = nil
         history = ReadingHistory()
+        scanner.stop()
         updateScan()
     }
 
@@ -313,11 +357,19 @@ final class CookModel {
     private func receive(_ advertisement: Advertisement) {
         let device = remember(advertisement)
 
-        if settings.probe == nil, !isBrowsing, device.isLikelyProbe, device.broadcast?.isPlausible == true {
+        if autoSelect, settings.probe == nil, !isBrowsing, device.isLikelyProbe,
+           advertisement.meaterReading != nil || device.broadcast?.isPlausible == true {
             use(device)
         }
 
         guard let probe = settings.probe, probe.deviceID == advertisement.deviceID else { return }
+        if let reading = advertisement.meaterReading {
+            if device.probeNumbers != probeNumbers { probeNumbers = device.probeNumbers }
+            accept(reading)
+            return
+        }
+        // MEATER advertisements identify the device but never contain temperatures.
+        if probe.isMeater { return }
         if isInBackground, !advertisement.isLinked { scheduleRescan() }
         if advertisement.isLinked, probe.connects != true { settings.probe?.connects = true }
         if device.probeNumbers != probeNumbers { probeNumbers = device.probeNumbers }
@@ -340,7 +392,9 @@ final class CookModel {
         device.latest = advertisement
         device.name = advertisement.name ?? device.name
         if advertisement.isLinked { device.isLinked = true }
-        if let broadcast = advertisement.broadcast, broadcast.isPlausible {
+        if advertisement.meaterReading != nil {
+            device.probeNumbers.insert(1)
+        } else if let broadcast = advertisement.broadcast, broadcast.isPlausible {
             device.probeNumbers.insert(broadcast.probeNumber)
             if broadcast.probeNumber == device.probeNumbers.min() {
                 device.manufacturerRecord = advertisement.manufacturerRecord
@@ -349,7 +403,7 @@ final class CookModel {
             device.manufacturerRecord = advertisement.manufacturerRecord ?? device.manufacturerRecord
         }
         if !advertisement.serviceUUIDs.isEmpty {
-            device.serviceUUIDs = advertisement.serviceUUIDs.sorted()
+            device.serviceUUIDs = Set(device.serviceUUIDs + advertisement.serviceUUIDs).sorted()
         }
         devicesByID[advertisement.deviceID] = device
         return device

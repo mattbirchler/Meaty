@@ -8,7 +8,21 @@ The project is set to my team. To build it yourself, set your own team on both t
 
 ## Finding the thermometer
 
-A thermometer whose name starts with TP96 or TP97, or that advertises the TempSpike service, is picked up by itself. For anything else, open Settings > Nearby Devices, find it by signal strength, and tap Use This Device.
+TempSpike devices are recognized by the TP96 or TP97 name prefix or their advertised service. For manual selection, open Settings > Nearby Devices, find the thermometer by signal strength, and tap Use This Device.
+
+### Original MEATER and MEATER Plus
+
+The probe advertises as **MEATER** and its Bluetooth repeater as **MEATER+**. The two have separate Core Bluetooth identifiers. Meaty waits one discovery interval to give the repeater a chance to advertise, then tries the repeater first. Automatic selection saves an identifier only after a valid reading. A manual selection can start a connection before any reading arrives. An unnamed Apption Labs advertisement without the service is a manual candidate only.
+
+The advertisement identifies a device. Temperatures and battery levels arrive over GATT. The service and characteristic UUIDs live in `MeaterProbe.swift`. Meaty subscribes to updates and also reads the characteristics when available. A saved connection is requested again on disconnect. These operations need no pairing, cloud credentials or writes to the probe.
+
+The temperature value contains three little-endian words for the tip, ambient sensor and offset. Some firmware sends a fourth word, which Meaty ignores. Ambient correction is applied before converting to Celsius. The two-byte battery value is in tenths of a full charge. A battery event, an empty temperature from a reconnecting charger or an invalid frame never advances the reading time, chart, alarm or watchdog.
+
+The hardware check covered an iPhone reading a MEATER Plus probe directly and through its charger, a hand-warmed tip, and docking and undocking the probe. Both connections sent eight-byte temperature values. The six-byte format is covered by tests. For a new firmware version, compare measurements with an independent thermometer and check background delivery during a cook. The Plus charger may take several seconds to resume relaying data.
+
+Protocol references include the [original capture and calculation](https://github.com/nathanfaber/meaterble), [MEATER Bluetooth integration](https://github.com/Emkraan/homeassistant-meater) and [MEATER Plus connection guide](https://support.meater.com/hc/en-us/articles/37169850963227-Probe-to-Charger-Connection-MEATER-Plus).
+
+### Simulator
 
 The Simulator has no Bluetooth. In debug builds, Settings > Start Simulated Cook plays a made-up roast that reaches 165 °F in about two minutes. Debug builds also accept `-demo <state>` at launch (searching, ready, early, midway, almost, done, lost, target, settings) to show one moment of a made-up cook for screenshots, and `-demoChart YES` to open on the chart.
 
@@ -27,7 +41,7 @@ Two things make up for the dark screen:
 
 This comes from Apple's [Core Bluetooth overview](https://developer.apple.com/documentation/corebluetooth), which gives apps with a Live Activity foreground scanning privileges from iOS 26, and from an [Apple engineer's answer](https://developer.apple.com/forums/thread/815189) that those privileges end when the screen turns off.
 
-With a dark screen, iOS also reports each device only once per scan. The app starts a new scan after each reading to get the next one. How often that works with this thermometer is unknown until it's tried.
+With a dark screen, iOS also reports each device only once per scan. For TempSpike broadcasts the app starts a new scan after each reading. MEATER uses connected characteristic notifications instead. iOS may suspend polling in the background, so keep the app open when timing matters.
 
 A Live Activity lasts up to 8 hours. For a longer cook, open the app once in a while to start a new one.
 
@@ -49,7 +63,8 @@ If the thermometer isn't recognized or a number looks wrong, use Copy Details on
 
 ## Limits
 
-- Readings come in whole °C, so the display moves in steps of about 2 °F.
+- TempSpike readings come in whole °C, so the display moves in steps of about 2 °F.
+- MEATER Pro and 2 Plus use a different service and packet format. Meaty does not interpret those packets as original MEATER readings.
 - The TempSpike Plus (TP972) has several sensors in the meat. The app shows the one at the tip.
 - One probe at a time. On a twin unit, pick which one in Settings.
 

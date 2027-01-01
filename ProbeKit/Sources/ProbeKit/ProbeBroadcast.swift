@@ -96,7 +96,7 @@ public struct ProbeBroadcast: Equatable, Sendable {
 }
 
 extension [UInt8] {
-    fileprivate func uint16(at offset: Int) -> UInt16 {
+    func uint16(at offset: Int) -> UInt16 {
         UInt16(self[offset]) | UInt16(self[offset + 1]) << 8
     }
 

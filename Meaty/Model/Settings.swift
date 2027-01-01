@@ -9,6 +9,8 @@ struct SavedProbe: Codable, Equatable {
     var serviceUUIDs: [String]
     /// Set once a reading has come over a connection. Optional, so older saved settings still load.
     var connects: Bool?
+
+    var isMeater: Bool { serviceUUIDs.contains(MeaterProbe.serviceUUID) }
 }
 
 /// Everything that outlives a launch.

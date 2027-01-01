@@ -4,9 +4,10 @@ public struct ProbeReading: Codable, Equatable, Sendable {
     public let date: Date
     public let meatCelsius: Double
     public let ambientCelsius: Double
-    public let batteryPercent: Double
+    /// Some thermometers report battery on a separate characteristic, or not at all.
+    public let batteryPercent: Double?
 
-    public init(date: Date, meatCelsius: Double, ambientCelsius: Double, batteryPercent: Double) {
+    public init(date: Date, meatCelsius: Double, ambientCelsius: Double, batteryPercent: Double?) {
         self.date = date
         self.meatCelsius = meatCelsius
         self.ambientCelsius = ambientCelsius
