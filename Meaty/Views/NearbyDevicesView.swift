@@ -15,11 +15,11 @@ struct NearbyDevicesView: View {
             Section {
                 ForEach(likely) { row(for: $0) }
                 if likely.isEmpty {
-                    Text("None yet. Take the probe out of the booster and move closer.")
+                    Text("Take the probe out of its charger and move closer. Close the MEATER or TempPro app if it’s open.")
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Looks like a TempSpike")
+                Text("Thermometers")
             }
             Section {
                 ForEach(named) { row(for: $0) }
@@ -31,7 +31,7 @@ struct NearbyDevicesView: View {
             } header: {
                 Text("Unnamed devices")
             } footer: {
-                Text("Hold the iPhone against the booster. Its signal should be the one closest to zero.")
+                Text("Hold your iPhone near the probe or charger. A signal closer to zero is stronger.")
             }
         }
         .searchable(text: $searchText, prompt: "Device name")
@@ -50,7 +50,7 @@ struct NearbyDevicesView: View {
 
     private var matches: [NearbyDevice] {
         guard !searchText.isEmpty else { return model.nearbyDevices }
-        return model.nearbyDevices.filter { $0.name?.localizedCaseInsensitiveContains(searchText) == true }
+        return model.nearbyDevices.filter { $0.displayName.localizedCaseInsensitiveContains(searchText) }
     }
 
     private var likely: [NearbyDevice] { matches.filter(\.isLikelyProbe) }
@@ -68,7 +68,7 @@ private struct DeviceRow: View {
             LabeledContent {
                 Text(device.signalText).monospacedDigit()
             } label: {
-                Text(device.name ?? "Unnamed")
+                Text(device.displayName)
                 if let summary = device.summary(in: model.unit) { Text(summary) }
             }
         }
@@ -84,20 +84,33 @@ private struct DeviceDetails: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Read as a TempSpike") {
-                    if let broadcast = device.broadcast {
-                        LabeledContent("Meat", value: model.unit.long(broadcast.meatCelsius))
-                        LabeledContent("Ambient", value: model.unit.long(broadcast.ambientCelsius))
-                        LabeledContent("Battery", value: "\(Int(broadcast.batteryPercent.rounded()))%")
-                        LabeledContent("Probe number", value: "\(broadcast.probeNumber)")
+                Section(device.meater == nil ? "TempSpike" : "MEATER") {
+                    if let reading = device.reading {
+                        LabeledContent("Meat", value: model.unit.long(reading.meatCelsius))
+                        LabeledContent("Ambient", value: model.unit.long(reading.ambientCelsius))
+                        if let battery = reading.batteryPercent {
+                            LabeledContent("Battery", value: "\(Int(battery.rounded()))%")
+                        }
+                        if let broadcast = device.broadcast {
+                            LabeledContent("Probe number", value: "\(broadcast.probeNumber)")
+                        }
+                    } else if device.meater != nil {
+                        if model.settings.probe?.deviceID == device.id {
+                            Text("Waiting for a temperature. Close the MEATER app and keep the probe near its charger.")
+                        } else {
+                            Text("Close the MEATER app, then tap “Use This Device” to connect and read temperatures.")
+                        }
                     } else {
                         Text("This data isn't in a format the app knows.")
                     }
                 }
-                Section("Broadcast") {
+                Section("Bluetooth") {
                     LabeledContent("Signal", value: device.signalText)
                     LabeledContent("Services", value: device.serviceText)
                     LabeledContent("Manufacturer data", value: device.recordText)
+                    if let frame = device.latest.meaterFrame {
+                        LabeledContent("Temperature data", value: frame.hexString)
+                    }
                 }
                 .monospaced()
                 Section {
@@ -105,11 +118,11 @@ private struct DeviceDetails: View {
                         model.use(device)
                         dismiss()
                     }
-                    .disabled(device.broadcast?.isPlausible != true)
+                    .disabled(!device.canUse || model.settings.probe?.deviceID == device.id)
                     Button("Copy Details") { UIPasteboard.general.string = device.report }
                 }
             }
-            .navigationTitle(device.name ?? "Unnamed")
+            .navigationTitle(device.displayName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -122,12 +135,22 @@ private struct DeviceDetails: View {
 
 extension NearbyDevice {
     fileprivate func summary(in unit: TemperatureUnit) -> String? {
-        guard let broadcast, broadcast.isPlausible else { return nil }
-        return "Meat \(unit.long(broadcast.meatCelsius)), ambient \(unit.long(broadcast.ambientCelsius))"
+        if let reading {
+            return "Meat \(unit.long(reading.meatCelsius)), ambient \(unit.long(reading.ambientCelsius))"
+        }
+        switch meater {
+        case .plus: return "Plus charger · Extended range"
+        case .probe: return "Connect directly to the probe"
+        case .possible: return "Possible MEATER device"
+        case nil: return nil
+        }
     }
 
     fileprivate var signalText: String {
-        latest.isLinked ? "Connected" : "\(latest.rssi) dBm"
+        if latest.isLinked {
+            return SignalFreshness(lastReading: latest.date, now: Date()) == .live ? "Connected" : "Last reading"
+        }
+        return "\(latest.rssi) dBm"
     }
 
     fileprivate var serviceText: String {
@@ -144,6 +167,7 @@ extension NearbyDevice {
         Signal: \(signalText)
         Services: \(serviceUUIDs.isEmpty ? "none" : serviceUUIDs.joined(separator: ", "))
         Manufacturer data: \(manufacturerRecord?.hexString ?? "none")
+        Temperature data: \(latest.meaterFrame?.hexString ?? "none")
         """
     }
 }

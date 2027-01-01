@@ -102,9 +102,21 @@ private struct SearchingView: View {
             )
         default:
             ContentUnavailableView {
-                Label("Looking for Your Thermometer", systemImage: "dot.radiowaves.left.and.right")
+                if !model.autoSelect {
+                    Label("Choose a Thermometer", systemImage: "dot.radiowaves.left.and.right")
+                } else if let probe = model.settings.probe, probe.isMeater {
+                    Label("Looking for \(probe.name)", systemImage: "dot.radiowaves.left.and.right")
+                } else {
+                    Label("Looking for Your Thermometer", systemImage: "dot.radiowaves.left.and.right")
+                }
             } description: {
-                Text("Take the probe out of the booster and keep the booster close to your iPhone.")
+                if !model.autoSelect {
+                    Text("Select your thermometer in Settings under Nearby Devices.")
+                } else if model.settings.probe?.isMeater == true {
+                    Text("Remove the probe from its charger and close the MEATER app. Keep the charger near the probe while it reconnects.")
+                } else {
+                    Text("Take the probe out of its charger and keep it near your iPhone. For MEATER or MEATER Plus, close the MEATER app first.")
+                }
             } actions: {
                 Button("Pick It Myself") { model.activeSheet = .settings }
             }
@@ -192,10 +204,12 @@ private struct SignalRow: View {
             Spacer()
             Label(age, systemImage: "dot.radiowaves.left.and.right")
                 .foregroundStyle(freshness == .live ? Color.secondary : Color.orange)
-            Spacer()
-            Label("\(Int(reading.batteryPercent.rounded()))%", systemImage: batterySymbol)
-                .foregroundStyle(reading.batteryPercent < 20 ? Color.orange : Color.secondary)
-                .accessibilityLabel("Probe battery \(Int(reading.batteryPercent.rounded())) percent")
+            if let battery = reading.batteryPercent {
+                Spacer()
+                Label("\(Int(battery.rounded()))%", systemImage: batterySymbol(battery))
+                    .foregroundStyle(battery < 20 ? Color.orange : Color.secondary)
+                    .accessibilityLabel("Probe battery \(Int(battery.rounded())) percent")
+            }
         }
         .font(.subheadline)
         .monospacedDigit()
@@ -211,8 +225,8 @@ private struct SignalRow: View {
         return seconds < 120 ? "\(seconds) sec ago" : "\(seconds / 60) min ago"
     }
 
-    private var batterySymbol: String {
-        switch reading.batteryPercent {
+    private func batterySymbol(_ percent: Double) -> String {
+        switch percent {
         case ..<20: "battery.0percent"
         case ..<40: "battery.25percent"
         case ..<65: "battery.50percent"

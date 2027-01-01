@@ -44,7 +44,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Troubleshooting")
                 } footer: {
-                    Text("Bluetooth decoding is based on thermopro-ble by J. Nick Koston and contributors, used under the MIT License.")
+                    Text("TempSpike decoding is based on thermopro-ble by J. Nick Koston and contributors, used under the MIT License. MEATER decoding uses the protocol documented by the meaterble community.")
                 }
             }
             .navigationTitle("Settings")
