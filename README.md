@@ -40,7 +40,7 @@ Keep the charger near the probe. With MEATER Plus, the probe and its charger can
 
 If Meaty has saved a different thermometer, open Settings > Nearby Devices, tap the one you want, then tap **Use This Device**. Give the charger a few seconds to find the probe. The battery indicator appears when the first valid battery level arrives.
 
-This fork supports the original MEATER Bluetooth format. MEATER Pro, 2 Plus and Wi-Fi bases are outside its scope. Check the temperatures against a trusted thermometer before relying on alerts.
+Meaty supports the original MEATER Bluetooth format. MEATER Pro, MEATER 2 Plus and Wi-Fi bases aren’t supported. Check the temperatures against a trusted thermometer before relying on alerts.
 
 ## Good to know
 
